@@ -19,34 +19,50 @@ class SimSensor {
     static const ROLL0 = -10.0;   // deg
 
     // World position/velocity/acceleration along the pool at time t (s).
-    // Physical 40 s loop: stand at the wall, push off, swim with kicks,
-    // rest at the far wall while fidgeting, push off back.
+    // Physical 40 s loop with continuous velocity (a position jump at the
+    // cycle wrap is fine - only velocity continuity matters for the IMU):
     //   0-3 s    stand at x=5
-    //   3-15 s   swim 5 -> ~20.5 m, cruise 1.3 m/s with kick oscillation
-    //   15-35 s  rest at the wall, arm fidget +/-0.35 m, slow wrist roll
-    //   35-40 s  push-off back toward 0
+    //   3-5 s    push-off, a=+0.8
+    //   5-14 s   swim 6.6 -> ~21 m, cruise 1.6 m/s with kick oscillation
+    //   14-15 s  brake into the wall, a=-1.6
+    //   15-35 s  rest at x=21.8, arm fidget +/-0.28 m, slow wrist roll
+    //   35-37 s  push-off back, a=-2.0
+    //   37-39 s  brake, a=+2.0 (v back to 0)
+    //   39-40 s  stand
     static function world(t) {
         var c = t - Math.floor(t / 40) * 40;
         if (c < 3) {
             return [5.0, 0.0, 0.0];
         }
-        if (c < 15) {
+        if (c < 5) {
             var u = c - 3;
+            return [5 + 0.4 * u * u, 0.8 * u, 0.8];
+        }
+        if (c < 14) {
+            var u2 = c - 5;
             var w = 2 * Math.PI * 0.7;
-            return [5 + 1.3 * u + 0.15 * Math.sin(w * u),
-                    1.3 + 0.15 * w * Math.cos(w * u),
-                    -0.15 * w * w * Math.sin(w * u)];
+            return [6.6 + 1.6 * u2 + 0.15 * Math.sin(w * u2),
+                    1.6 + 0.15 * w * Math.cos(w * u2),
+                    -0.15 * w * w * Math.sin(w * u2)];
+        }
+        if (c < 15) {
+            var u3 = c - 14;
+            return [21 + 1.6 * u3 - 0.8 * u3 * u3, 1.6 - 1.6 * u3, -1.6];
         }
         if (c < 35) {
-            return [20.5 + 0.2 * Math.sin(1.3 * c) + 0.08 * Math.sin(3.1 * c + 1),
+            return [21.8 + 0.2 * Math.sin(1.3 * c) + 0.08 * Math.sin(3.1 * c + 1),
                     0.2 * 1.3 * Math.cos(1.3 * c) + 0.08 * 3.1 * Math.cos(3.1 * c + 1),
                     -0.2 * 1.69 * Math.sin(1.3 * c) - 0.08 * 9.61 * Math.sin(3.1 * c + 1)];
         }
-        var u2 = c - 35;
-        var p = 20.5 - (1.1 * u2 * u2 + 0.9 * u2);
-        if (p < 0) { p = 0; }
-        var a = p > 0 ? -2.2 : 0.0;
-        return [p, p > 0 ? -(2.2 * u2 + 0.9) : 0.0, a];
+        if (c < 37) {
+            var u4 = c - 35;
+            return [21.8 - 1.0 * u4 * u4, -2.0 * u4, -2.0];
+        }
+        if (c < 39) {
+            var u5 = c - 37;
+            return [17.8 - 4.0 * u5 + 1.0 * u5 * u5, -4.0 + 2.0 * u5, 2.0];
+        }
+        return [13.8, 0.0, 0.0];
     }
 
     // Device orientation at t: [pitchDeg, rollDeg, gyroXDegS, gyroYDegS].

@@ -33,7 +33,7 @@ import Toybox.Math;
 //     BUBBLE_M, OR the old fallback fires (MOVE_ONSET_MS of strong motion)
 class AutoDetector {
     static const BUBBLE_M = 1.5;        // rest bubble radius, hardcoded (m)
-    static const EXIT_WIN_MS = 2000;    // "leaving the area" check window
+    static const EXIT_WIN_MS = 3000;    // "leaving the area" check window (3 s: a fidget swing nets < 0.6 m over 3 s, a push-off covers > 1.5 m in ~1 s)
     static const MOVE_ONSET_MS = 5000;  // fallback: sustained strong motion
     static const MOTION_FACTOR = 4;
     // Slow leak (tau = 20 s): bounds residual drift but lets a glide's
@@ -41,10 +41,7 @@ class AutoDetector {
     // rest the attitude path gives a_lin ~ 0 and ZUPT zeroes v anyway.
     static const LEAK_PER_SEC = 0.05;   // velocity leak against drift (1/s)
     static const MAX_SPEED = 5.0;       // m/s, beyond = glitch, reset velocity
-    // ZUPT (zero velocity on a quiet batch) only when already slow: a glide
-    // is quiet too, but at 0.5+ m/s its velocity must survive so the bubble
-    // sees the displacement.
-    static const ZUPT_SPEED = 0.5;      // m/s: below = true rest, above = glide
+    static const ATT_GYRO_DEGS = 1.0;   // mean |gyro| below this = device still
     static const MAX_ENTRIES = 40;      // position history cap (~1 entry/s)
     static const G = 9.81;
     static const ATT_ALPHA = 0.05;      // accel correction gain per sample
@@ -164,6 +161,7 @@ class AutoDetector {
         // Pass 1: motion metric (EMA gravity high-pass) + cache sensor accel.
         var acc = 0.0;
         var amagDev = 0.0;
+        var gyroMag = 0.0;
         var sxA = [];
         var syA = [];
         var szA = [];
@@ -191,16 +189,23 @@ class AutoDetector {
             syA.add(sy);
             szA.add(sz);
             amagDev += AutoDetector.absVal(Math.sqrt(sx * sx + sy * sy + sz * sz) - AutoDetector.G);
+            if (useGyro) {
+                gyroMag += AutoDetector.absVal(gxA[i] as Float) + AutoDetector.absVal(gyA[i] as Float);
+            }
         }
         var meanMG = acc / n;
         lastMeanMG = meanMG;
-        // Pass 2: attitude + integration. The accel-derived tilt is only
-        // trusted on quiet batches whose magnitude is ~g: during kicks or a
-        // steady push/brake the accel vector is tilted by the linear
-        // acceleration itself, so trusting it there would eat the very
-        // motion we need to integrate.
-        var trustAcc = meanMG <= thresholdMG &&
-            (amagDev / n) < AutoDetector.ATT_TRUST_MPS2;
+        // Pass 2: attitude + integration. Continuous complementary filter:
+        // the accel-derived tilt always corrects the gyro attitude, with full
+        // gain on quiet batches and a small gain otherwise. Correcting ONLY
+        // on quiet batches samples the correction at motion troughs where the
+        // accel vector is tilted, which biased the attitude and created
+        // phantom velocity; correcting continuously keeps the error bounded.
+        // The gain is kept small during motion so kicks (which tilt the accel
+        // vector by up to ~15 deg) cannot drag the attitude away.
+        var trustAcc = (amagDev / n) < 0.5 &&
+            (!useGyro || (gyroMag / n) < 5.0);
+        var alphaEff = meanMG <= thresholdMG ? AutoDetector.ATT_ALPHA : AutoDetector.ATT_ALPHA / 5;
         for (var i = 0; i < n; i++) {
             var sx = sxA[i] as Float;
             var sy = syA[i] as Float;
@@ -221,8 +226,8 @@ class AutoDetector {
                 if (trustAcc) {
                     var accRoll = Math.atan2(sy, sz);
                     var accPitch = Math.atan2(-sx, Math.sqrt(sy * sy + sz * sz));
-                    rollF += AutoDetector.ATT_ALPHA * AutoDetector.wrapPi(accRoll - rollF);
-                    pitchF += AutoDetector.ATT_ALPHA * AutoDetector.wrapPi(accPitch - pitchF);
+                    rollF += alphaEff * AutoDetector.wrapPi(accRoll - rollF);
+                    pitchF += alphaEff * AutoDetector.wrapPi(accPitch - pitchF);
                 }
                 var cp = Math.cos(pitchF);
                 var sp = Math.sin(pitchF);
@@ -247,19 +252,24 @@ class AutoDetector {
                 ay = (yA[i] as Float - gy) / 1000 * AutoDetector.G;
                 az = (zA[i] as Float - gz) / 1000 * AutoDetector.G;
             }
-            vx += ax * dtSec;
-            vy += ay * dtSec;
-            vz += az * dtSec;
-            px += vx * dtSec;
-            py += vy * dtSec;
-            pz += vz * dtSec;
+            // On quiet batches the position is frozen entirely (ZUPT): any
+            // velocity left is phantom drift from attitude error, and letting
+            // it integrate would random-walk the bubble. Only non-quiet
+            // (measurably moving) batches advance the position.
+            if (meanMG > thresholdMG) {
+                vx += ax * dtSec;
+                vy += ay * dtSec;
+                vz += az * dtSec;
+                px += vx * dtSec;
+                py += vy * dtSec;
+                pz += vz * dtSec;
+            }
         }
         var dtMs = n * 1000 / sampleRate;
         detMs += dtMs;
-        // Drift guards: ZUPT on quiet batches that are already slow, velocity
-        // leak, speed clamp.
+        // Drift guards: ZUPT on every quiet batch, velocity leak, speed clamp.
         var speed = Math.sqrt(vx * vx + vy * vy + vz * vz);
-        if (meanMG <= thresholdMG && speed < AutoDetector.ZUPT_SPEED) {
+        if (meanMG <= thresholdMG) {
             vx = 0.0; vy = 0.0; vz = 0.0;
             speed = 0.0;
         }

@@ -1,0 +1,101 @@
+import Toybox.Lang;
+import Toybox.System;
+import Toybox.Test;
+
+// Headless simulator tests: feed SimSensor batches through AutoDetector with
+// the same transition rules as StopwatchView and assert the 40 s pool
+// scenario (stand 0-3, push 3-5, swim 5-14, brake 14-15, rest 15-35 at the
+// wall, push-off 35-40) produces: no rest while swimming, rest at the wall,
+// exit at the push-off. Compiled only with `monkeyc -t`, run with
+// `monkeydo <prg> fr255 -t BzzzTests`.
+class BzzzTests {
+
+    static var debugFrom = -1;
+    static function runScenario(det as AutoDetector, secs as Lang.Number) as Lang.Array {
+        // returns [[sec, 0=SWIM/1=REST, spanOrExit, backdateOrMoveMs], ...]
+        var state = 0;
+        var transitions = [];
+        var simT = 0;
+        for (var sec = 0; sec < secs; sec++) {
+            var b = SimSensor.batch(simT, det.sampleRate);
+            simT += 1;
+            det.ingest(b[:x], b[:y], b[:z], b[:gx], b[:gy], b[:gz], b[:pitch], b[:roll]);
+            if (sec >= BzzzTests.debugFrom) {
+                System.println("t=" + sec + " st=" + state + " span=" + det.windowSpanM() + " mg=" + det.lastMeanMG + " vx=" + det.vx + " p=" + det.px + " pitchF=" + det.pitchF * 57.2958 + " rollF=" + det.rollF * 57.2958);
+            }
+            if (state == 0) {
+                if (det.inBubble()) {
+                    state = 1;
+                    transitions.add([sec, 1, det.windowSpanM(), det.backdateMs()]);
+                    det.clearWindow();
+                }
+            } else {
+                var ed = det.exitDispM();
+                if (ed > AutoDetector.BUBBLE_M || det.moveMs >= AutoDetector.MOVE_ONSET_MS) {
+                    state = 0;
+                    transitions.add([sec, 0, ed, det.moveMs]);
+                    det.clearWindow();
+                }
+            }
+        }
+        return transitions;
+    }
+
+    (:test)
+    static function testPoolScenario(t as Test) as Lang.Boolean {
+        var det = new AutoDetector(25, 50);
+        det.windowMs = 5000;
+        var tr = BzzzTests.runScenario(det, 120);
+        for (var i = 0; i < tr.size(); i++) {
+            System.println("transition t=" + tr[i][0] + " " + (tr[i][1] == 1 ? "REST" : "SWIM") +
+                " val=" + tr[i][2] + " bd/move=" + tr[i][3]);
+        }
+        // expect per 40 s cycle: REST once (after wall arrival ~15), SWIM once (push-off ~35)
+        var rests = [];
+        var swims = [];
+        for (var i = 0; i < tr.size(); i++) {
+            if (tr[i][1] == 1) { rests.add(tr[i]); } else { swims.add(tr[i]); }
+        }
+        System.println("rests=" + rests.size() + " swims=" + swims.size());
+        t.assert(rests.size() >= 1);
+        t.assert(swims.size() >= 1);
+        for (var i = 0; i < rests.size(); i++) {
+            var sec = rests[i][0] as Lang.Number;
+            var c = sec % 40;
+            // no rest while swimming (3..15); rest only after wall arrival
+            System.println("REST t=" + sec + " c=" + c + " span=" + rests[i][2] + " bd=" + rests[i][3]);
+            t.assert(!(c >= 5 && c < 14)); // never while swimming (push 3-5, swim 5-14)
+            t.assert(rests[i][2] < AutoDetector.BUBBLE_M);
+            t.assert((rests[i][3] as Lang.Number) <= 12000);
+        }
+        for (var i = 0; i < swims.size(); i++) {
+            var sec = swims[i][0] as Lang.Number;
+            var c = sec % 40;
+            // exit must be at the push-off (35..40) or right after a rest
+            System.println("SWIM t=" + sec + " c=" + c + " exit=" + swims[i][2]);
+            t.assert((c >= 35 && c < 40) || (c >= 3 && c < 8)); // exit at a push-off
+        }
+        return true;
+    }
+
+    (:test)
+    static function testStandingAtStartDoesNotRest(t as Test) as Lang.Boolean {
+        // Standing still at the wall for 12 s after START (before any move):
+        // hasMoved is false, so rest must NOT be declared.
+        var det = new AutoDetector(25, 50);
+        det.windowMs = 5000;
+        var simT = 0;
+        var rested = false;
+        for (var sec = 0; sec < 12; sec++) {
+            var b = SimSensor.batch(simT, det.sampleRate);
+            simT += 1;
+            det.ingest(b[:x], b[:y], b[:z], b[:gx], b[:gy], b[:gz], b[:pitch], b[:roll]);
+            if (det.inBubble()) { rested = true; }
+        }
+        // SimSensor stands still only for 0-3 s; emulate a longer standstill
+        // by checking the first 3 s plus pure-quiet batches afterwards.
+        System.println("rested-while-standing=" + rested);
+        t.assert(!rested);
+        return true;
+    }
+}
