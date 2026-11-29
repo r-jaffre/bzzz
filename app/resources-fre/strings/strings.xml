@@ -31,6 +31,7 @@
     <string id="SensMedium">Moyenne</string>
     <string id="SensLow">Basse</string>
     <string id="StillTitle">Délai avant repos</string>
+    <string id="Delay3">3 secondes</string>
     <string id="Delay5">5 secondes</string>
     <string id="Delay10">10 secondes</string>
     <string id="Delay15">15 secondes</string>
@@ -42,6 +43,10 @@
     <string id="MenuMode">Mode : $1$</string>
     <string id="MenuSensitivity">Sensibilité : $1$</string>
     <string id="MenuStillDelay">Délai repos : $1$s</string>
+    <string id="DebugTitle">Écran debug</string>
+    <string id="DebugOff">Non</string>
+    <string id="DebugOn">Oui</string>
+    <string id="MenuDebug">Debug : $1$</string>
     <string id="MenuBack">Retour</string>
     <string id="MenuTest">Tester le son</string>
 </strings>

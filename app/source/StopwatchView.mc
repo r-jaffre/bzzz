@@ -29,7 +29,7 @@ class StopwatchView extends WatchUi.View {
 
     // Build marker drawn on the ready screen, so the installed build can be
     // verified on the actual watch (MTP sideloading gives no feedback).
-    static const BUILD_TAG = "v1.5";
+    static const BUILD_TAG = "v1.6";
 
     function initialize() {
         View.initialize();
@@ -63,11 +63,12 @@ class StopwatchView extends WatchUi.View {
         var now = System.getTimer();
         phase = StopwatchView.PHASE_REST;
         if (backdate && detector != null) {
-            // Clamp the backdate to the stillness delay: stillMs keeps
-            // growing during the previous phase, so raw stillMs can be
-            // larger than the confirmation window.
-            var bd = detector.stillMs;
-            var maxBd = Settings.getStillSec() * 1000;
+            // Backdate to when the swimmer actually stopped (last entry that
+            // left the bubble area), capped past the window to absorb the
+            // detection latency: the interval grid stays aligned with the
+            // true rest start.
+            var bd = detector.backdateMs();
+            var maxBd = detector.windowMs + 3000;
             if (bd > maxBd) {
                 bd = maxBd;
             }
@@ -75,12 +76,11 @@ class StopwatchView extends WatchUi.View {
         } else {
             phaseStartMs = now;
         }
-        // A new phase starts from zero motion credit: leftover credit
-        // from the previous phase otherwise re-triggers transitions
+        // A new phase starts with a fresh position window and zero motion
+        // credit: leftover state otherwise re-triggers transitions
         // immediately (swim -> rest loop).
         if (detector != null) {
-            detector.stillMs = 0;
-            detector.moveMs = 0;
+            detector.clearWindow();
         }
         ticks = 0;
         // Lock the interval for the whole rest phase so the buzz grid
@@ -109,10 +109,9 @@ class StopwatchView extends WatchUi.View {
         var now = System.getTimer();
         phase = StopwatchView.PHASE_SWIM;
         phaseStartMs = now;
-        // Fresh phase, fresh motion credit (see enterRest).
+        // Fresh phase, fresh position window (see enterRest).
         if (detector != null) {
-            detector.stillMs = 0;
-            detector.moveMs = 0;
+            detector.clearWindow();
         }
         ticks = 0;
         startUiTimer();
@@ -137,24 +136,33 @@ class StopwatchView extends WatchUi.View {
                     detector = new AutoDetector(10, Settings.getMotionThreshold());
                 }
                 detector.reset();
-                // Clamp the requested sample rate to what the hardware
-                // supports. Guarded separately: this call itself must
-                // never be able to take the session down.
-                var rate = 10;
+                // Run the IMU at the hardware max rate (queried at runtime,
+                // guarded separately: this call itself must never be able
+                // to take the session down). Position integration and the
+                // exit check are both more accurate at the max rate.
+                var rate = 25;
                 try {
                     if ((Sensor has :getMaxSampleRateForSensorType)) {
                         var maxRate = Sensor.getMaxSampleRateForSensorType(:accelerometer);
-                        if (maxRate instanceof Lang.Number && maxRate > 0 && maxRate < rate) {
+                        if (maxRate instanceof Lang.Number && maxRate > 0) {
                             rate = maxRate;
                         }
                     }
                 } catch (eRate) {
                 }
+                if (rate > 200) {
+                    rate = 200;
+                }
+                // includePitch/includeRoll: the sensor stack then delivers
+                // per-sample attitude, which the detector uses to remove
+                // gravity before integrating (kills wrist-rotation artifacts).
                 Sensor.registerSensorDataListener(method(:onSensorData), {
                     :period => 1,
                     :accelerometer => {
                         :enabled => true,
-                        :sampleRate => rate
+                        :sampleRate => rate,
+                        :includePitch => true,
+                        :includeRoll => true
                     }
                 });
                 sensorOn = true;
@@ -199,7 +207,14 @@ class StopwatchView extends WatchUi.View {
                 var d = sensorData.accelerometerData;
                 // The axis arrays are individually nullable per the docs.
                 if (d != null && d.x != null && d.y != null && d.z != null) {
-                    detector.ingest(d.x, d.y, d.z);
+                    var pitch = null;
+                    var roll = null;
+                    try {
+                        if (d has :pitch) { pitch = d.pitch; }
+                        if (d has :roll) { roll = d.roll; }
+                    } catch (eAtt) {
+                    }
+                    detector.ingest(d.x, d.y, d.z, pitch, roll);
                     evaluateAutoTransitions();
                 }
             }
@@ -210,18 +225,21 @@ class StopwatchView extends WatchUi.View {
         }
     }
 
-    // Auto phase transitions: still too long while swimming -> rest;
-    // moving again while resting -> new swim. Buttons override anytime.
+    // Auto phase transitions: the whole sliding window inside the 1.5 m
+    // bubble (and no strong-motion second in it) while swimming -> rest;
+    // leaving the bubble (or sustained strong motion as fallback) while
+    // resting -> new swim. Buttons override anytime.
     function evaluateAutoTransitions() as Void {
         if (detector == null || Settings.getAutoMode() != Settings.AUTO_ON) {
             return;
         }
         if (phase == StopwatchView.PHASE_SWIM) {
-            if (detector.stillMs >= Settings.getStillSec() * 1000) {
+            if (detector.inBubble()) {
                 enterRest(true);
             }
         } else if (phase == StopwatchView.PHASE_REST) {
-            if (detector.moveMs >= AutoDetector.MOVE_ONSET_MS) {
+            if (detector.exitDispM() > AutoDetector.BUBBLE_M ||
+                detector.moveMs >= AutoDetector.MOVE_ONSET_MS) {
                 enterSwim();
             }
         }
@@ -262,6 +280,7 @@ class StopwatchView extends WatchUi.View {
         }
         if (detector != null) {
             detector.thresholdMG = Settings.getMotionThreshold();
+            detector.windowMs = Settings.getStillSec() * 1000;
         }
         var elapsed = getElapsedMs();
         if (phase == StopwatchView.PHASE_REST) {
@@ -461,11 +480,29 @@ class StopwatchView extends WatchUi.View {
             dc.setColor(Graphics.COLOR_DK_GRAY, Graphics.COLOR_BLACK);
             dc.drawText(w / 2, h * 5 / 100, Graphics.FONT_TINY, "auto off", Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
         }
+        // Debug overlay (settings toggle, default off): live detector values,
+        // to validate the 1.5 m bubble against real pool data.
+        if (Settings.getDebugMode() == Settings.DEBUG_ON && phase != StopwatchView.PHASE_READY && detector != null) {
+            dc.setColor(Graphics.COLOR_DK_GRAY, Graphics.COLOR_BLACK);
+            var dbg = [
+                Lang.format("span $1$m / $2$m  exit $3$m", [round2(detector.windowSpanM()), AutoDetector.BUBBLE_M, round2(detector.exitDispM())]),
+                Lang.format("p $1$m  v $2$m/s  mg $3$", [round2(detector.posMagM()), round2(detector.speedMps()), detector.lastMeanMG]),
+                Lang.format("move $1$s  win $2$s  buf $3$s", [detector.moveMs / 1000, detector.windowMs / 1000, detector.bufferMs() / 1000])
+            ];
+            for (var i = 0; i < dbg.size(); i++) {
+                dc.drawText(w / 2, h * (78 + i * 7) / 100, Graphics.FONT_TINY, dbg[i] as Lang.String, Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+            }
+        }
 
         try {
             drawButtonHints(dc, w, h);
         } catch (e) {
         }
+    }
+
+    // Round a Float to 2 decimals for the debug overlay.
+    function round2(v as Lang.Float) as Lang.Number {
+        return ((v * 100).toNumber() as Lang.Number) / 100;
     }
 
     function hintPoint(cx as Lang.Number, cy as Lang.Number, d as Lang.Number, deg as Lang.Number) as Lang.Array<Lang.Number> {

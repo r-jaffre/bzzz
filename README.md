@@ -21,8 +21,8 @@ English (default) and French (`fre`). French strings live in `resources-fre/stri
 
 Bzzz is a **hands-free swim/rest interval trainer** for freedivers: press START once, and from then on the watch senses movement and runs the whole cycle by itself.
 
-- **Auto mode** (default, "Mode: Auto (motion)"): the FR255's accelerometer classifies you as **swimming** while you're moving and **resting** once you've been still for the *rest delay* (default 10 s — long enough that a streamlined glide underwater never counts as rest, but a stop at the wall does).
-  - Rest begins **automatically** after the stillness delay: a triple buzz, then the giant rest-interval count ticks at your interval. **The rest clock is backdated to when you actually stopped moving**, so the first interval buzz lands exactly one interval (15 s by default) after you stopped - the count matches the pool clock, not the detection delay.
+- **Auto mode** (default, "Mode: Auto (motion)"): the FR255's accelerometer + attitude (pitch/roll) give a dead-reckoned **relative position**; you are **resting** while your position stays inside a **1.5 m bubble** for the whole *rest delay* window (default 5 s) — arm fidgeting at the wall does not count, but a glide or push-off leaves the bubble immediately. Rest ends when you leave the bubble (or after 5 s of strong motion as a fallback).
+  - Rest begins **automatically** once the bubble condition holds: a triple buzz, then the giant rest-interval count ticks at your interval. **The rest clock is backdated to when you actually left the moving area**, so the first interval buzz lands exactly one interval (15 s by default) after you stopped - the count matches the pool clock, not the detection delay.
   - You kick off for the next dive: after ~3 s of motion the watch is back to **swimming** — count and chrono reset, double buzz, no button touched underwater.
   - At any moment **START overrides the machine** (press to force a phase change) and **DOWN resets the session**.
 - **Manual mode** ("Mode: Manual (button)"): the same cycle, driven entirely by START presses (the classic behavior).
@@ -45,7 +45,7 @@ Tuning (in-app menu or Garmin Connect settings):
 - **Alert** (vibrate / sound / both) and **vibe power** (1–5).
 - **Automation**: Auto (motion) or Manual (button).
 - **Motion sensitivity** (high / medium / low): threshold for what counts as "moving", in case you scull gently while resting or want only strong kicks to count.
-- **Rest delay** (5 / 10 / 15 s): how long you must be still at the wall before rest is declared.
+- **Rest delay** (3 / 5 / 10 / 15 s, default 5 s): the sliding-window length — how long your position must stay inside the 1.5 m bubble before rest is declared. Also available: a **Debug overlay** (off by default) showing live displacement/span for pool tuning.
 
 The rest interval is locked at rest start, so the buzz grid never shifts mid-rest; settings changes apply from the next phase.
 
