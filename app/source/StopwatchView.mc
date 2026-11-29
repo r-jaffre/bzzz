@@ -302,7 +302,7 @@ class StopwatchView extends WatchUi.View {
                 enterRest(true);
             }
         } else if (phase == StopwatchView.PHASE_REST) {
-            if (detector.exitDispM() > AutoDetector.BUBBLE_M ||
+            if (detector.exitTriggered() ||
                 detector.moveMs >= AutoDetector.MOVE_ONSET_MS) {
                 enterSwim();
             }

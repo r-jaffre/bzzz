@@ -31,7 +31,7 @@ class BzzzTests {
                 }
             } else {
                 var ed = det.exitDispM();
-                if (ed > AutoDetector.BUBBLE_M || det.moveMs >= AutoDetector.MOVE_ONSET_MS) {
+                if (det.exitTriggered() || det.moveMs >= AutoDetector.MOVE_ONSET_MS) {
                     state = 0;
                     transitions.add([sec, 0, ed, det.moveMs]);
                     det.clearWindow();
@@ -74,6 +74,80 @@ class BzzzTests {
             // exit must be at the push-off (35..40) or right after a rest
             System.println("SWIM t=" + sec + " c=" + c + " exit=" + swims[i][2]);
             t.assert((c >= 35 && c < 40) || (c >= 3 && c < 8)); // exit at a push-off
+        }
+        return true;
+    }
+
+    // Generic runner: scenario id, threshold, seconds. Returns transitions.
+    static function runScenarioMode(scenario as Lang.Number, threshold as Lang.Number, secs as Lang.Number) as Lang.Array {
+        SimSensor.scenario = scenario;
+        var det = new AutoDetector(25, threshold);
+        det.windowMs = 5000;
+        var tr = BzzzTests.runScenario(det, secs);
+        SimSensor.scenario = 0;
+        return tr;
+    }
+
+    (:test)
+    static function testSlowLength(t as Test) as Lang.Boolean {
+        // 25 m at 0.5 m/s (~50 s), normal kicks: no rest while swimming,
+        // rest at the far wall, exit at push-off.
+        SimSensor.kickAmp = 1.0;
+        var tr = BzzzTests.runScenarioMode(1, 50, 140);
+        for (var i = 0; i < tr.size(); i++) {
+            System.println("slow transition t=" + tr[i][0] + " " + (tr[i][1] == 1 ? "REST" : "SWIM") + " val=" + tr[i][2]);
+        }
+        var rests = 0;
+        var farWallRest = 0;
+        for (var i = 0; i < tr.size(); i++) {
+            var sec = tr[i][0] as Lang.Number;
+            var c = sec % 70;
+            if (tr[i][1] == 1) {
+                rests++;
+                System.println("slow REST t=" + sec + " c=" + c);
+                if (c >= 55 && c < 67) { farWallRest++; }
+            }
+        }
+        t.assert(rests >= 1);
+        t.assert(farWallRest >= 1); // rest at the far wall must be detected
+        return true;
+    }
+
+    (:test)
+    static function testMidPoolRest(t as Test) as Lang.Boolean {
+        // Rest in the middle of the pool (no wall): position-based rest must
+        // still fire, because the bubble does not care where the wall is.
+        SimSensor.kickAmp = 1.0;
+        var tr = BzzzTests.runScenarioMode(2, 50, 100);
+        for (var i = 0; i < tr.size(); i++) {
+            System.println("midpool transition t=" + tr[i][0] + " " + (tr[i][1] == 1 ? "REST" : "SWIM") + " val=" + tr[i][2]);
+        }
+        var rests = 0;
+        for (var i = 0; i < tr.size(); i++) {
+            var sec = tr[i][0] as Lang.Number;
+            var c = sec % 50;
+            if (tr[i][1] == 1) {
+                rests++;
+                t.assert(c >= 22 || c < 8); // after the mid-pool stop, or standing at the start wall
+            }
+        }
+        t.assert(rests >= 1);
+        return true;
+    }
+
+    (:test)
+    static function testTurnIsNotRest(t as Test) as Lang.Boolean {
+        // 2 s wall touch per length (a turn) must NOT declare rest; only the
+        // long stop at the end of the loop may.
+        SimSensor.kickAmp = 1.0;
+        var tr = BzzzTests.runScenarioMode(3, 50, 80);
+        for (var i = 0; i < tr.size(); i++) {
+            var sec = tr[i][0] as Lang.Number;
+            var c = sec % 40;
+            System.println("turn transition t=" + sec + " c=" + c + " " + (tr[i][1] == 1 ? "REST" : "SWIM"));
+            if (tr[i][1] == 1) {
+                t.assert(!(c >= 15 && c < 18)); // never during the 2 s turn itself
+            }
         }
         return true;
     }

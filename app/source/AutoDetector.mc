@@ -82,6 +82,7 @@ class AutoDetector {
     var lastClearMs = 0;                // position buffer cleared at this time
     var lastMovedMs = 0;                // last entry that left the bubble area
     var hasMoved = false;               // any real movement since phase start
+    var exitCredMs = 0;                 // sustained over-bubble displacement
 
     // Position history, one entry per batch: tArr/xArr/yArr/zArr + strong flag.
     var tArr as Lang.Array = [];
@@ -108,6 +109,7 @@ class AutoDetector {
         lastClearMs = 0;
         lastMovedMs = 0;
         hasMoved = false;
+        exitCredMs = 0;
         tArr = []; xArr = []; yArr = []; zArr = []; sArr = [];
     }
 
@@ -118,6 +120,7 @@ class AutoDetector {
         lastClearMs = detMs;
         lastMovedMs = detMs;
         hasMoved = false;
+        exitCredMs = 0;
         moveMs = 0;
     }
 
@@ -205,7 +208,10 @@ class AutoDetector {
         // vector by up to ~15 deg) cannot drag the attitude away.
         var trustAcc = (amagDev / n) < 0.5 &&
             (!useGyro || (gyroMag / n) < 5.0);
-        var alphaEff = meanMG <= thresholdMG ? AutoDetector.ATT_ALPHA : AutoDetector.ATT_ALPHA / 5;
+        // Full correction gain except during strong motion: fidget sits in
+        // the middle zone, and correcting only on fully-quiet batches samples
+        // the correction at motion troughs and biases the attitude.
+        var alphaEff = meanMG >= thresholdMG * AutoDetector.MOTION_FACTOR ? AutoDetector.ATT_ALPHA / 5 : AutoDetector.ATT_ALPHA;
         for (var i = 0; i < n; i++) {
             var sx = sxA[i] as Float;
             var sy = syA[i] as Float;
@@ -252,22 +258,22 @@ class AutoDetector {
                 ay = (yA[i] as Float - gy) / 1000 * AutoDetector.G;
                 az = (zA[i] as Float - gz) / 1000 * AutoDetector.G;
             }
-            // On quiet batches the position is frozen entirely (ZUPT): any
-            // velocity left is phantom drift from attitude error, and letting
-            // it integrate would random-walk the bubble. Only non-quiet
-            // (measurably moving) batches advance the position.
-            if (meanMG > thresholdMG) {
-                vx += ax * dtSec;
-                vy += ay * dtSec;
-                vz += az * dtSec;
-                px += vx * dtSec;
-                py += vy * dtSec;
-                pz += vz * dtSec;
-            }
+            vx += ax * dtSec;
+            vy += ay * dtSec;
+            vz += az * dtSec;
+            px += vx * dtSec;
+            py += vy * dtSec;
+            pz += vz * dtSec;
         }
         var dtMs = n * 1000 / sampleRate;
         detMs += dtMs;
-        // Drift guards: ZUPT on every quiet batch, velocity leak, speed clamp.
+        // Drift guards: ZUPT zeroes the VELOCITY on every quiet batch (any
+        // velocity left there is phantom drift), velocity leak, speed clamp.
+        // Position still integrates on quiet batches: a very slow 0.5 m/s
+        // length is mostly "quiet" between gentle kicks, and freezing the
+        // position there made slow swimming look like rest. With the attitude
+        // corrected at full gain outside strong motion, the phantom velocity
+        // that ZUPT removes is small, so integrating position is safe.
         var speed = Math.sqrt(vx * vx + vy * vy + vz * vz);
         if (meanMG <= thresholdMG) {
             vx = 0.0; vy = 0.0; vz = 0.0;
@@ -290,12 +296,14 @@ class AutoDetector {
         // Record one position entry per batch, then prune old entries.
         var strong = meanMG >= thresholdMG * AutoDetector.MOTION_FACTOR ? 1 : 0;
         // An entry counts as "moved" when it is strong motion or jumped more
-        // than 1 m since the previous entry (push-off); wall fidget stays
-        // well under that, so it does not reset the backdate anchor.
+        // than 0.3 m since the previous entry (~0.3 m/s - even a very slow
+        // 0.5 m/s length must latch hasMoved); wall fidget can briefly reach
+        // that too, which is fine: hasMoved only gates the very first rest
+        // before any real swimming.
         var moved = strong == 1;
         if (!moved && tArr.size() >= 1) {
             var nPrev = tArr.size() - 1;
-            if (AutoDetector.dist3(px, py, pz, xArr[nPrev], yArr[nPrev], zArr[nPrev]) > 1.0) {
+            if (AutoDetector.dist3(px, py, pz, xArr[nPrev], yArr[nPrev], zArr[nPrev]) > 0.3) {
                 moved = true;
             }
         }
@@ -319,7 +327,20 @@ class AutoDetector {
             tArr.remove(t1); xArr.remove(xArr[0]); yArr.remove(yArr[0]);
             zArr.remove(zArr[0]); sArr.remove(sArr[0]);
         }
+        // Exit needs the over-bubble displacement to persist (2 s): a fidget
+        // swing inflates the exit window for ~1 s only, a push-off is
+        // monotonic and stays over the bubble.
+        if (exitDispM() > AutoDetector.BUBBLE_M) {
+            exitCredMs += dtMs;
+        } else {
+            exitCredMs = exitCredMs > 2 * dtMs ? exitCredMs - 2 * dtMs : 0;
+        }
         return strong == 1;
+    }
+
+    // True when the swimmer has stayed out of the bubble for 2 s (REST -> SWIM).
+    function exitTriggered() as Lang.Boolean {
+        return exitCredMs >= 2000;
     }
 
     // Milliseconds of position data since the last phase change.
