@@ -47,6 +47,10 @@
     <string id="DebugOff">Non</string>
     <string id="DebugOn">Oui</string>
     <string id="MenuDebug">Debug : $1$</string>
+    <string id="SimTitle">Simuler le capteur</string>
+    <string id="SimOff">Non</string>
+    <string id="SimOn">Oui</string>
+    <string id="MenuSim">Simuler : $1$</string>
     <string id="MenuBack">Retour</string>
     <string id="MenuTest">Tester le son</string>
 </strings>

@@ -52,6 +52,8 @@ function menuItemLabel(id as Lang.Symbol) as Lang.String {
         return Lang.format(WatchUi.loadResource(Rez.Strings.MenuStillDelay), [Settings.getStillSec()]);
     } else if (id == :debug) {
         return Lang.format(WatchUi.loadResource(Rez.Strings.MenuDebug), [WatchUi.loadResource(Settings.getDebugMode() == Settings.DEBUG_ON ? Rez.Strings.DebugOn : Rez.Strings.DebugOff)]);
+    } else if (id == :sim) {
+        return Lang.format(WatchUi.loadResource(Rez.Strings.MenuSim), [WatchUi.loadResource(Settings.getSimMode() == Settings.SIM_ON ? Rez.Strings.SimOn : Rez.Strings.SimOff)]);
     }
     if (id == :test) {
         return WatchUi.loadResource(Rez.Strings.MenuTest);
@@ -69,6 +71,7 @@ function makeSettingsMenu() as WatchUi.Menu2 {
     menu.addItem(new WatchUi.MenuItem(menuItemLabel(:sens), null, :sens, null));
     menu.addItem(new WatchUi.MenuItem(menuItemLabel(:still), null, :still, null));
     menu.addItem(new WatchUi.MenuItem(menuItemLabel(:debug), null, :debug, null));
+    menu.addItem(new WatchUi.MenuItem(menuItemLabel(:sim), null, :sim, null));
     menu.addItem(new WatchUi.MenuItem(menuItemLabel(:test), null, :test, null));
     menu.addItem(new WatchUi.MenuItem(menuItemLabel(:back), null, :back, null));
     return menu;
@@ -108,6 +111,9 @@ class SettingsMenuDelegate extends WatchUi.Menu2InputDelegate {
         } else if (id == :debug) {
             Settings.setDebugMode(Settings.nextDebugMode(Settings.getDebugMode()));
             menu.updateItem(new WatchUi.MenuItem(menuItemLabel(:debug), null, :debug, null), 7);
+        } else if (id == :sim) {
+            Settings.setSimMode(Settings.nextSimMode(Settings.getSimMode()));
+            menu.updateItem(new WatchUi.MenuItem(menuItemLabel(:sim), null, :sim, null), 8);
         } else if (id == :test) {
             Alert.testSound();
         } else {

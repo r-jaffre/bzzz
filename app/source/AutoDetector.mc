@@ -3,16 +3,21 @@ import Toybox.Math;
 
 // Rest detector based on RELATIVE POSITION ("the bubble"), not just stillness.
 //
-// Position comes from double-integrating linear acceleration. When the sensor
-// stack provides per-sample pitch/roll (AccelerometerData with includePitch /
-// includeRoll), the accelerometer is rotated into the world frame and gravity
-// is subtracted, so wrist rotation at the wall does NOT inject fake motion
-// (yaw is unobservable from accel alone, but every metric below is a distance,
-// which is rotation-invariant, so yaw is irrelevant). Without pitch/roll we
-// fall back to the EMA-gravity high-pass and integrate 3D.
+// Position comes from double-integrating linear acceleration. Attitude for
+// gravity removal:
+//   1. gyroscope + complementary filter (preferred): gyro integrates
+//      roll/pitch, the accelerometer corrects them only when |a| ~ g. This is
+//      the only path that keeps linear acceleration visible during kicks —
+//      accel-derived pitch/roll tilt with the acceleration and eat it.
+//   2. system pitch/roll arrays (AccelerometerData includePitch/includeRoll)
+//      when no gyro is available.
+//   3. EMA-gravity high-pass, 3D, as last fallback.
+// Yaw is unobservable without a magnetometer, but every metric below is a
+// distance, which is rotation-invariant, so yaw is irrelevant.
 //
-// Drift guards: ZUPT (velocity zeroed on every "quiet" batch), a velocity leak
-// (LEAK_PER_SEC), and a sanity clamp on speed.
+// Drift guards: ZUPT (velocity zeroed on quiet batches that are already slow,
+// so a glide's velocity survives), a velocity leak (LEAK_PER_SEC), and a
+// sanity clamp on speed.
 //
 // Classification (unchanged, proven on hardware): mean over each sample of
 //   |x - gx| + |y - gy| + |z - gz|   (milli-G, EMA gravity, tau ~1 s)
@@ -31,18 +36,25 @@ class AutoDetector {
     static const EXIT_WIN_MS = 2000;    // "leaving the area" check window
     static const MOVE_ONSET_MS = 5000;  // fallback: sustained strong motion
     static const MOTION_FACTOR = 4;
-    // Slow leak (tau = 20 s): fast enough to bound residual drift, slow
-    // enough that a glide's velocity survives the window and registers as
-    // displacement (a glide must never look like rest). At true rest the
-    // attitude path is self-consistent (a_lin ~ 0) and ZUPT zeroes v anyway.
+    // Slow leak (tau = 20 s): bounds residual drift but lets a glide's
+    // velocity survive the window so a glide never looks like rest. At true
+    // rest the attitude path gives a_lin ~ 0 and ZUPT zeroes v anyway.
     static const LEAK_PER_SEC = 0.05;   // velocity leak against drift (1/s)
     static const MAX_SPEED = 5.0;       // m/s, beyond = glitch, reset velocity
     // ZUPT (zero velocity on a quiet batch) only when already slow: a glide
     // is quiet too, but at 0.5+ m/s its velocity must survive so the bubble
-    // sees the displacement and a glide never counts as rest.
+    // sees the displacement.
     static const ZUPT_SPEED = 0.5;      // m/s: below = true rest, above = glide
     static const MAX_ENTRIES = 40;      // position history cap (~1 entry/s)
     static const G = 9.81;
+    static const ATT_ALPHA = 0.05;      // accel correction gain per sample
+    // The accel-derived tilt is only trusted when the batch is quiet AND the
+    // accel magnitude is ~g. A steady brake/push barely changes |a| (quadratic
+    // effect) but tilts the accel vector; trusting it then corrupts the
+    // attitude and creates phantom velocity. The equivalence principle means
+    // steady horizontal accel is undetectable - only the gyro keeps attitude
+    // honest during motion.
+    static const ATT_TRUST_MPS2 = 0.02; // max mean ||a|-g| to trust accel tilt
 
     var sampleRate = 10;
     var thresholdMG = 50;
@@ -55,8 +67,12 @@ class AutoDetector {
     var gravityInit = false;
     var lastMeanMG as Float = 0.0;
 
-    // Dead-reckoned position/velocity (m, m/s). With pitch/roll only the
-    // horizontal plane is meaningful; pz stays ~0 because gravity is removed.
+    // Complementary-filter attitude (gyro path). Yaw is not tracked.
+    var rollF as Float = 0.0;
+    var pitchF as Float = 0.0;
+    var attInit = false;
+
+    // Dead-reckoned position/velocity (m, m/s).
     var vx as Float = 0.0;
     var vy as Float = 0.0;
     var vz as Float = 0.0;
@@ -68,6 +84,7 @@ class AutoDetector {
     var detMs = 0;                      // total ingested time
     var lastClearMs = 0;                // position buffer cleared at this time
     var lastMovedMs = 0;                // last entry that left the bubble area
+    var hasMoved = false;               // any real movement since phase start
 
     // Position history, one entry per batch: tArr/xArr/yArr/zArr + strong flag.
     var tArr as Lang.Array = [];
@@ -85,12 +102,15 @@ class AutoDetector {
         gx = 0.0; gy = 0.0; gz = 0.0;
         gravityInit = false;
         lastMeanMG = 0.0;
+        rollF = 0.0; pitchF = 0.0;
+        attInit = false;
         vx = 0.0; vy = 0.0; vz = 0.0;
         px = 0.0; py = 0.0; pz = 0.0;
         moveMs = 0;
         detMs = 0;
         lastClearMs = 0;
         lastMovedMs = 0;
+        hasMoved = false;
         tArr = []; xArr = []; yArr = []; zArr = []; sArr = [];
     }
 
@@ -100,6 +120,7 @@ class AutoDetector {
         tArr = []; xArr = []; yArr = []; zArr = []; sArr = [];
         lastClearMs = detMs;
         lastMovedMs = detMs;
+        hasMoved = false;
         moveMs = 0;
     }
 
@@ -115,12 +136,19 @@ class AutoDetector {
         return Math.sqrt(dx * dx + dy * dy + dz * dz);
     }
 
-    // Feed one batch of accelerometer samples (milli-G arrays). pitchArr /
-    // rollArr (degrees) may be null: then the EMA high-pass fallback is used.
-    // Params are intentionally untyped: the platform may deliver
-    // Array<Float> or Array<Number> and a declared type mismatch throws at
-    // runtime on hardware. Returns true if the batch is "strong" motion.
-    function ingest(xA, yA, zA, pitchA, rollA) as Lang.Boolean {
+    // Wrap an angle difference to [-pi, pi].
+    static function wrapPi(d as Float) as Float {
+        while (d > 3.14159265) { d -= 6.2831853; }
+        while (d < -3.14159265) { d += 6.2831853; }
+        return d;
+    }
+
+    // Feed one batch of samples. Arrays are milli-G for accel, deg/s for gyro,
+    // degrees for pitch/roll; all optional except the accel axes. Params are
+    // intentionally untyped: the platform may deliver Array<Float> or
+    // Array<Number> and a declared type mismatch throws at runtime on
+    // hardware. Returns true if the batch is "strong" motion.
+    function ingest(xA, yA, zA, gxA, gyA, gzA, pitchA, rollA) as Lang.Boolean {
         if (xA == null || yA == null || zA == null) {
             return false;
         }
@@ -128,10 +156,17 @@ class AutoDetector {
         if (n <= 0) {
             return false;
         }
-        var useAtt = pitchA != null && rollA != null &&
+        var useGyro = gxA != null && gyA != null &&
+            (gxA.size() as Lang.Number) == n && (gyA.size() as Lang.Number) == n;
+        var useAtt = !useGyro && pitchA != null && rollA != null &&
             (pitchA.size() as Lang.Number) == n && (rollA.size() as Lang.Number) == n;
-        var acc = 0.0;
         var dtSec = 1.0 / sampleRate;
+        // Pass 1: motion metric (EMA gravity high-pass) + cache sensor accel.
+        var acc = 0.0;
+        var amagDev = 0.0;
+        var sxA = [];
+        var syA = [];
+        var szA = [];
         for (var i = 0; i < n; i++) {
             var x = xA[i] as Float;
             var y = yA[i] as Float;
@@ -149,28 +184,68 @@ class AutoDetector {
             // FR255 with CIQ 6.0.4 / FW 29.52 - it cannot be caught).
             // A plain conditional works on every firmware.
             acc += AutoDetector.absVal(x - gx) + AutoDetector.absVal(y - gy) + AutoDetector.absVal(z - gz);
+            var sx = x / 1000 * AutoDetector.G;
+            var sy = y / 1000 * AutoDetector.G;
+            var sz = z / 1000 * AutoDetector.G;
+            sxA.add(sx);
+            syA.add(sy);
+            szA.add(sz);
+            amagDev += AutoDetector.absVal(Math.sqrt(sx * sx + sy * sy + sz * sz) - AutoDetector.G);
+        }
+        var meanMG = acc / n;
+        lastMeanMG = meanMG;
+        // Pass 2: attitude + integration. The accel-derived tilt is only
+        // trusted on quiet batches whose magnitude is ~g: during kicks or a
+        // steady push/brake the accel vector is tilted by the linear
+        // acceleration itself, so trusting it there would eat the very
+        // motion we need to integrate.
+        var trustAcc = meanMG <= thresholdMG &&
+            (amagDev / n) < AutoDetector.ATT_TRUST_MPS2;
+        for (var i = 0; i < n; i++) {
+            var sx = sxA[i] as Float;
+            var sy = syA[i] as Float;
+            var sz = szA[i] as Float;
             // Linear acceleration in m/s^2.
             var ax = 0.0;
             var ay = 0.0;
             var az = 0.0;
-            if (useAtt) {
-                var pitch = (pitchA[i] as Float) * 0.0174533;
-                var roll = (rollA[i] as Float) * 0.0174533;
-                var cp = Math.cos(pitch);
-                var sp = Math.sin(pitch);
-                var cr = Math.cos(roll);
-                var sr = Math.sin(roll);
-                var sx = x / 1000 * AutoDetector.G;
-                var sy = y / 1000 * AutoDetector.G;
-                var sz = z / 1000 * AutoDetector.G;
+            if (useGyro) {
+                if (!attInit) {
+                    rollF = Math.atan2(sy, sz);
+                    pitchF = Math.atan2(-sx, Math.sqrt(sy * sy + sz * sz));
+                    attInit = true;
+                } else {
+                    rollF += (gxA[i] as Float) * 0.0174533 * dtSec;
+                    pitchF += (gyA[i] as Float) * 0.0174533 * dtSec;
+                }
+                if (trustAcc) {
+                    var accRoll = Math.atan2(sy, sz);
+                    var accPitch = Math.atan2(-sx, Math.sqrt(sy * sy + sz * sz));
+                    rollF += AutoDetector.ATT_ALPHA * AutoDetector.wrapPi(accRoll - rollF);
+                    pitchF += AutoDetector.ATT_ALPHA * AutoDetector.wrapPi(accPitch - pitchF);
+                }
+                var cp = Math.cos(pitchF);
+                var sp = Math.sin(pitchF);
+                var cr = Math.cos(rollF);
+                var sr = Math.sin(rollF);
                 // body -> world with yaw = 0: world = Ry(pitch) * Rx(roll) * body
                 ax = cp * sx + sp * sr * sy + sp * cr * sz;
                 ay = cr * sy - sr * sz;
                 az = -sp * sx + cp * sr * sy + cp * cr * sz - AutoDetector.G;
+            } else if (useAtt) {
+                var pitch = (pitchA[i] as Float) * 0.0174533;
+                var roll = (rollA[i] as Float) * 0.0174533;
+                var cp2 = Math.cos(pitch);
+                var sp2 = Math.sin(pitch);
+                var cr2 = Math.cos(roll);
+                var sr2 = Math.sin(roll);
+                ax = cp2 * sx + sp2 * sr2 * sy + sp2 * cr2 * sz;
+                ay = cr2 * sy - sr2 * sz;
+                az = -sp2 * sx + cp2 * sr2 * sy + cp2 * cr2 * sz - AutoDetector.G;
             } else {
-                ax = (x - gx) / 1000 * AutoDetector.G;
-                ay = (y - gy) / 1000 * AutoDetector.G;
-                az = (z - gz) / 1000 * AutoDetector.G;
+                ax = (xA[i] as Float - gx) / 1000 * AutoDetector.G;
+                ay = (yA[i] as Float - gy) / 1000 * AutoDetector.G;
+                az = (zA[i] as Float - gz) / 1000 * AutoDetector.G;
             }
             vx += ax * dtSec;
             vy += ay * dtSec;
@@ -179,8 +254,6 @@ class AutoDetector {
             py += vy * dtSec;
             pz += vz * dtSec;
         }
-        var meanMG = acc / n;
-        lastMeanMG = meanMG;
         var dtMs = n * 1000 / sampleRate;
         detMs += dtMs;
         // Drift guards: ZUPT on quiet batches that are already slow, velocity
@@ -218,6 +291,7 @@ class AutoDetector {
         }
         if (moved) {
             lastMovedMs = detMs;
+            hasMoved = true;
         }
         tArr.add(detMs);
         xArr.add(px);
@@ -286,9 +360,11 @@ class AutoDetector {
     }
 
     // True when the whole sliding window sits inside the bubble with no
-    // strong-motion second: rest can be declared (SWIM -> REST).
+    // strong-motion second: rest can be declared (SWIM -> REST). hasMoved
+    // guards the session start: standing at the wall right after START must
+    // not count as rest before the first dive.
     function inBubble() as Lang.Boolean {
-        return historyFull() && windowSpanM() < AutoDetector.BUBBLE_M && !strongInWindow();
+        return hasMoved && historyFull() && windowSpanM() < AutoDetector.BUBBLE_M && !strongInWindow();
     }
 
     // Displacement (m) between the newest position and the oldest one still
