@@ -22,7 +22,7 @@ import Toybox.Math;
 //   middle:  in between (tremor, gentle drift)
 // Counters leak instead of resetting to zero, so one noisy second
 // costs a fraction of the accumulated credit:
-//   - waiting for stillness (swim phase): quiet +dt, middle +dt/3,
+//   - waiting for stillness (swim phase): quiet +dt, middle +dt,
 //     strong -3dt (a push-off / wall turn almost resets it)
 //   - waiting for motion (rest phase): strong +dt, quiet -dt,
 //     middle -dt/2 - only sustained real swimming can cross
@@ -33,21 +33,11 @@ class AutoDetector {
     // hand motion can never accumulate this).
     static const MOVE_ONSET_MS = 5000;
     static const MOTION_FACTOR = 4;
-    // Glide guard: rest can only be declared this long after the last
-    // STRONG batch (kick / push-off). A streamlined glide is quiet and looks
-    // exactly like rest to an accelerometer; the only thing separating the
-    // two is that a glide is always preceded (and soon followed) by real
-    // kicks. Mid-length kick-glide cycles keep refreshing this guard and can
-    // never trigger rest; at the wall it only delays rest to the guard
-    // length after the last stroke.
-    static const GLIDE_GUARD_MS = 8000;
 
     var sampleRate = 10;
     var thresholdMG = 50;
     var stillMs = 0;
     var moveMs = 0;
-    var totalMs = 0;            // total ingested time
-    var lastStrongMs = 0;       // totalMs of the last strong batch
     var gx as Float = 0.0;
     var gy as Float = 0.0;
     var gz as Float = 0.0;
@@ -61,8 +51,6 @@ class AutoDetector {
     function reset() as Void {
         stillMs = 0;
         moveMs = 0;
-        totalMs = 0;
-        lastStrongMs = -AutoDetector.GLIDE_GUARD_MS;
         gravityInit = false;
     }
 
@@ -107,9 +95,7 @@ class AutoDetector {
         }
         var meanMG = acc / n;
         var dtMs = n * 1000 / sampleRate;
-        totalMs += dtMs;
         if (meanMG >= thresholdMG * AutoDetector.MOTION_FACTOR) {
-            lastStrongMs = totalMs;
             // Sustained real motion (kicks, push-off).
             moveMs += dtMs;
             stillMs = stillMs > 3 * dtMs ? stillMs - 3 * dtMs : 0;
@@ -127,13 +113,5 @@ class AutoDetector {
             moveMs = moveMs > dtMs / 2 ? moveMs - dtMs / 2 : 0;
         }
         return meanMG >= thresholdMG * AutoDetector.MOTION_FACTOR;
-    }
-
-    // Rest condition: still long enough AND far enough from the last kick /
-    // push-off (glide guard). stillMs alone cannot tell a streamlined glide
-    // from a wall hold.
-    function canRest(stillMsNeeded as Lang.Number) as Lang.Boolean {
-        return stillMs >= stillMsNeeded &&
-            (totalMs - lastStrongMs) >= AutoDetector.GLIDE_GUARD_MS;
     }
 }
