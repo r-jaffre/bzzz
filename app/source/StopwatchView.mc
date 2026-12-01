@@ -29,7 +29,7 @@ class StopwatchView extends WatchUi.View {
 
     // Build marker drawn on the ready screen, so the installed build can be
     // verified on the actual watch (MTP sideloading gives no feedback).
-    static const BUILD_TAG = "v1.5.1";
+    static const BUILD_TAG = "v1.5.2";
 
     function initialize() {
         View.initialize();
@@ -217,7 +217,7 @@ class StopwatchView extends WatchUi.View {
             return;
         }
         if (phase == StopwatchView.PHASE_SWIM) {
-            if (detector.stillMs >= Settings.getStillSec() * 1000) {
+            if (detector.canRest(Settings.getStillSec() * 1000)) {
                 enterRest(true);
             }
         } else if (phase == StopwatchView.PHASE_REST) {
