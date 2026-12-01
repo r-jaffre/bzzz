@@ -128,6 +128,18 @@ class SimSensor {
             var f4 = SimSensor.fidget(c);
             return [1.0 + f4[0], f4[1], f4[2]];
         }
+        if (SimSensor.scenario == 5) {
+            // 40 s loop: stand 0-10, vigorous in-place arm shake 10-16
+            // (oscillating accel, NO translation), stand 16-40.
+            c = t - Math.floor(t / 40) * 40;
+            if (c >= 10 && c < 16) {
+                var u9 = c - 10;
+                var w9 = 2 * Math.PI * 3;
+                return [5.0, 0.0, 3.0 * Math.sin(w9 * u9)]; // pure shaking, no displacement
+            }
+            var f5 = SimSensor.fidget(t);
+            return [5.0 + f5[0] * 0.3, f5[1] * 0.3, f5[2] * 0.3];
+        }
         if (SimSensor.scenario == 4) {
             // pure standstill (user presses START and waits at the wall)
             var f9 = SimSensor.fidget(t);

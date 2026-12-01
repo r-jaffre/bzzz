@@ -34,7 +34,7 @@ import Toybox.Math;
 class AutoDetector {
     static const BUBBLE_M = 1.5;        // rest bubble radius, hardcoded (m)
     static const EXIT_WIN_MS = 3000;    // "leaving the area" check window (3 s: a fidget swing nets < 0.6 m over 3 s, a push-off covers > 1.5 m in ~1 s)
-    static const MOVE_ONSET_MS = 5000;  // fallback: sustained strong motion
+    static const MOVE_ONSET_MS = 3000;  // fallback: sustained strong motion (vigorous shaking exits rest; fidget stays in the middle zone and never reaches it)
     static const MOTION_FACTOR = 4;
     // Slow leak (tau = 20 s): bounds residual drift but lets a glide's
     // velocity survive the window so a glide never looks like rest. At true

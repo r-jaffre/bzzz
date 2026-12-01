@@ -183,6 +183,41 @@ class BzzzTests {
     }
 
     (:test)
+    static function testArmShakeExitsRest(t as Test) as Lang.Boolean {
+        // Standing still -> rest; vigorous in-place arm shake (no translation)
+        // -> exit to swim via sustained strong motion (~3 s); stop -> rest again.
+        SimSensor.scenario = 5;
+        SimSensor.gyroBias = 0.0;
+        SimSensor.kickAmp = 1.0;
+        var det = new AutoDetector(25, 50);
+        det.windowMs = 3000;
+        var state = 0; // 0 swim, 1 rest
+        var restAt = -1;
+        var exitAt = -1;
+        var restAgainAt = -1;
+        var simT = 0;
+        for (var sec = 0; sec < 30; sec++) {
+            var b = SimSensor.batch(simT, det.sampleRate);
+            simT += 1;
+            det.ingest(b[:x], b[:y], b[:z], b[:gx], b[:gy], b[:gz], b[:pitch], b[:roll]);
+            if (state == 0) {
+                if (det.inBubble()) { state = 1; if (restAt < 0) { restAt = sec; } else { restAgainAt = sec; } det.clearWindow(); }
+            } else {
+                if (det.exitTriggered() || det.moveMs >= AutoDetector.MOVE_ONSET_MS) {
+                    state = 0; if (exitAt < 0) { exitAt = sec; }
+                    det.clearWindow();
+                }
+            }
+        }
+        SimSensor.scenario = 0;
+        System.println("shake restAt=" + restAt + " exitAt=" + exitAt + " restAgainAt=" + restAgainAt);
+        t.assert(restAt >= 2 && restAt <= 6);       // standing still rests after the delay
+        t.assert(exitAt >= 12 && exitAt <= 17);      // shake exits within ~3 s of strong motion
+        t.assert(restAgainAt >= 19 && restAgainAt <= 24); // and rest resumes after stopping
+        return true;
+    }
+
+    (:test)
     static function testStandingStillReachesRest(t as Test) as Lang.Boolean {
         // Pressing START and standing still at the wall MUST reach rest after
         // the rest delay (user expectation: still = resting).
