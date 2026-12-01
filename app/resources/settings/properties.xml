@@ -6,6 +6,4 @@
     <property id="autoMode" type="number">1</property>
     <property id="sensitivity" type="number">2</property>
     <property id="stillSec" type="number">5</property>
-    <property id="debugMode" type="number">0</property>
-    <property id="simMode" type="number">0</property>
 </properties>

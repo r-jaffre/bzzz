@@ -49,22 +49,9 @@
     </setting>
     <setting propertyKey="@Properties.stillSec" title="@Strings.StillTitle">
         <settingConfig type="list">
-            <listEntry value="3">@Strings.Delay3</listEntry>
             <listEntry value="5">@Strings.Delay5</listEntry>
             <listEntry value="10">@Strings.Delay10</listEntry>
             <listEntry value="15">@Strings.Delay15</listEntry>
-        </settingConfig>
-    </setting>
-    <setting propertyKey="@Properties.debugMode" title="@Strings.DebugTitle">
-        <settingConfig type="list">
-            <listEntry value="0">@Strings.DebugOff</listEntry>
-            <listEntry value="1">@Strings.DebugOn</listEntry>
-        </settingConfig>
-    </setting>
-    <setting propertyKey="@Properties.simMode" title="@Strings.SimTitle">
-        <settingConfig type="list">
-            <listEntry value="0">@Strings.SimOff</listEntry>
-            <listEntry value="1">@Strings.SimOn</listEntry>
         </settingConfig>
     </setting>
 </settings>
