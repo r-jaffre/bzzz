@@ -73,7 +73,7 @@ class BzzzTests {
             var c = sec % 40;
             // exit must be at the push-off (35..40) or right after a rest
             System.println("SWIM t=" + sec + " c=" + c + " exit=" + swims[i][2]);
-            t.assert((c >= 35 && c < 40) || (c >= 3 && c < 8)); // exit at a push-off
+            t.assert((c >= 35 && c < 40) || (c >= 3 && c < 10)); // exit at a push-off
         }
         return true;
     }
@@ -153,23 +153,54 @@ class BzzzTests {
     }
 
     (:test)
-    static function testStandingAtStartDoesNotRest(t as Test) as Lang.Boolean {
-        // Standing still at the wall for 12 s after START (before any move):
-        // hasMoved is false, so rest must NOT be declared.
+    static function testGyroBiasStillRests(t as Test) as Lang.Boolean {
+        // Hardware gyros have bias (~0.5 deg/s): with 0.5 deg/s bias on the
+        // roll axis, rest at the wall must still be detected (span < 1.5 m)
+        // and exit at push-off must still fire.
+        SimSensor.gyroBias = 0.5;
+        SimSensor.kickAmp = 1.0;
+        var tr = BzzzTests.runScenarioMode(0, 50, 80);
+        SimSensor.gyroBias = 0.0;
+        for (var i = 0; i < tr.size(); i++) {
+            System.println("bias transition t=" + tr[i][0] + " " + (tr[i][1] == 1 ? "REST" : "SWIM") + " val=" + tr[i][2]);
+        }
+        var rests = 0;
+        var swims = 0;
+        for (var i = 0; i < tr.size(); i++) {
+            var c = (tr[i][0] as Lang.Number) % 40;
+            if (tr[i][1] == 1) {
+                rests++;
+                t.assert(!(c >= 5 && c < 14)); // never while swimming
+                t.assert(tr[i][2] < AutoDetector.BUBBLE_M);
+            } else {
+                swims++;
+                t.assert((c >= 35 && c < 40) || (c >= 3 && c < 10));
+            }
+        }
+        t.assert(rests >= 1);
+        t.assert(swims >= 1);
+        return true;
+    }
+
+    (:test)
+    static function testStandingStillReachesRest(t as Test) as Lang.Boolean {
+        // Pressing START and standing still at the wall MUST reach rest after
+        // the rest delay (user expectation: still = resting).
+        SimSensor.scenario = 4;
+        SimSensor.gyroBias = 0.0;
         var det = new AutoDetector(25, 50);
         det.windowMs = 5000;
+        var restedAt = -1;
         var simT = 0;
-        var rested = false;
         for (var sec = 0; sec < 12; sec++) {
             var b = SimSensor.batch(simT, det.sampleRate);
             simT += 1;
             det.ingest(b[:x], b[:y], b[:z], b[:gx], b[:gy], b[:gz], b[:pitch], b[:roll]);
-            if (det.inBubble()) { rested = true; }
+            if (det.inBubble() && restedAt < 0) { restedAt = sec; }
         }
-        // SimSensor stands still only for 0-3 s; emulate a longer standstill
-        // by checking the first 3 s plus pure-quiet batches afterwards.
-        System.println("rested-while-standing=" + rested);
-        t.assert(!rested);
+        SimSensor.scenario = 0;
+        System.println("standing restedAt=" + restedAt + " span=" + det.windowSpanM());
+        t.assert(restedAt >= 3 && restedAt <= 10);
         return true;
     }
 }

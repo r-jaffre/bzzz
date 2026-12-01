@@ -178,20 +178,34 @@ class StopwatchView extends WatchUi.View {
                 }
                 // Gyroscope feeds the complementary filter (keeps linear
                 // acceleration visible during kicks); includePitch/includeRoll
-                // provide the fallback attitude if no gyro is present.
-                Sensor.registerSensorDataListener(method(:onSensorData), {
-                    :period => 1,
-                    :accelerometer => {
-                        :enabled => true,
-                        :sampleRate => rate,
-                        :includePitch => true,
-                        :includeRoll => true
-                    },
-                    :gyroscope => {
-                        :enabled => true,
-                        :sampleRate => rate
-                    }
-                });
+                // provide the fallback attitude if no gyro is present. Some
+                // devices reject the gyroscope option: retry accel-only so
+                // sensing never dies completely.
+                try {
+                    Sensor.registerSensorDataListener(method(:onSensorData), {
+                        :period => 1,
+                        :accelerometer => {
+                            :enabled => true,
+                            :sampleRate => rate,
+                            :includePitch => true,
+                            :includeRoll => true
+                        },
+                        :gyroscope => {
+                            :enabled => true,
+                            :sampleRate => rate
+                        }
+                    });
+                } catch (eGyroReg) {
+                    Sensor.registerSensorDataListener(method(:onSensorData), {
+                        :period => 1,
+                        :accelerometer => {
+                            :enabled => true,
+                            :sampleRate => rate,
+                            :includePitch => true,
+                            :includeRoll => true
+                        }
+                    });
+                }
                 sensorOn = true;
             }
         } catch (e) {

@@ -23,6 +23,7 @@ class SimSensor {
     // 3 = turns: 2 s wall touch per length, rest only at the end (40 s loop).
     static var scenario = 0;
     static var kickAmp = 1.0;     // m/s^2 kick oscillation amplitude
+    static var gyroBias = 0.0;    // deg/s added to gyro x (hardware bias emulation)
 
     static function fidget(c) {
         return [0.2 * Math.sin(1.3 * c) + 0.08 * Math.sin(3.1 * c + 1),
@@ -127,6 +128,11 @@ class SimSensor {
             var f4 = SimSensor.fidget(c);
             return [1.0 + f4[0], f4[1], f4[2]];
         }
+        if (SimSensor.scenario == 4) {
+            // pure standstill (user presses START and waits at the wall)
+            var f9 = SimSensor.fidget(t);
+            return [5.0 + f9[0] * 0.3, f9[1] * 0.3, f9[2] * 0.3];
+        }
         // scenario 0: fast 40 s pool loop (original)
         c = t - Math.floor(t / 40) * 40;
         if (c < 3) {
@@ -209,7 +215,7 @@ class SimSensor {
             x.add(sx / SimSensor.G * 1000);
             y.add(sy / SimSensor.G * 1000);
             z.add(sz / SimSensor.G * 1000);
-            gxA.add(o[2]);
+            gxA.add(o[2] + SimSensor.gyroBias);
             gyA.add(o[3]);
             gzA.add(0.0);
             // accel-derived attitude, like the sensor stack delivers it

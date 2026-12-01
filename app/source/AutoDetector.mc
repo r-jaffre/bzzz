@@ -391,11 +391,9 @@ class AutoDetector {
     }
 
     // True when the whole sliding window sits inside the bubble with no
-    // strong-motion second: rest can be declared (SWIM -> REST). hasMoved
-    // guards the session start: standing at the wall right after START must
-    // not count as rest before the first dive.
+    // strong-motion second: rest can be declared (SWIM -> REST).
     function inBubble() as Lang.Boolean {
-        return hasMoved && historyFull() && windowSpanM() < AutoDetector.BUBBLE_M && !strongInWindow();
+        return historyFull() && windowSpanM() < AutoDetector.BUBBLE_M && !strongInWindow();
     }
 
     // Displacement (m) between the newest position and the oldest one still
