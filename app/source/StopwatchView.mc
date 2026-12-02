@@ -24,12 +24,13 @@ class StopwatchView extends WatchUi.View {
     var uiTimer as Timer.Timer or Null = null;
     var lastSec = -1;
     var detector as AutoDetector or Null = null;
+    var logger as SessionLogger or Null = null;
     var sensorOn = false;
     var sensorFailed = false;
 
     // Build marker drawn on the ready screen, so the installed build can be
     // verified on the actual watch (MTP sideloading gives no feedback).
-    static const BUILD_TAG = "v1.5.3";
+    static const BUILD_TAG = "v1.7.0";
 
     function initialize() {
         View.initialize();
@@ -97,6 +98,9 @@ class StopwatchView extends WatchUi.View {
         if (startCount > ticks) {
             ticks = startCount;
         }
+        if (logger != null) {
+            logger.markPhase(StopwatchView.PHASE_REST);
+        }
         startUiTimer();
         // Distinct triple pulse: "rest is counting now".
         Alert.restStart();
@@ -106,6 +110,8 @@ class StopwatchView extends WatchUi.View {
 
     // Shared by button presses and auto detection: back to a fresh swim.
     function enterSwim() as Void {
+        // Leaving READY = the chrono starts: begin the FIT session log.
+        var chronoStart = (phase == StopwatchView.PHASE_READY);
         var now = System.getTimer();
         phase = StopwatchView.PHASE_SWIM;
         phaseStartMs = now;
@@ -115,6 +121,14 @@ class StopwatchView extends WatchUi.View {
             detector.moveMs = 0;
         }
         ticks = 0;
+        if (chronoStart) {
+            if (logger == null) {
+                logger = new SessionLogger();
+            }
+            logger.start(StopwatchView.PHASE_SWIM);
+        } else if (logger != null) {
+            logger.markPhase(StopwatchView.PHASE_SWIM);
+        }
         startUiTimer();
         if (Settings.getAutoMode() == Settings.AUTO_ON) {
             startSensor();
@@ -200,6 +214,9 @@ class StopwatchView extends WatchUi.View {
                 // The axis arrays are individually nullable per the docs.
                 if (d != null && d.x != null && d.y != null && d.z != null) {
                     detector.ingest(d.x, d.y, d.z);
+                    if (logger != null) {
+                        logger.logBatch(detector.lastMeanMG, detector.lastZone, phase);
+                    }
                     evaluateAutoTransitions();
                 }
             }
@@ -242,6 +259,11 @@ class StopwatchView extends WatchUi.View {
 
     function stopAllTimers() as Void {
         stopSensor();
+        // Leaving the view or resetting the chrono ends the workout:
+        // save the FIT session log (no-op when not recording).
+        if (logger != null) {
+            logger.finish();
+        }
         if (uiTimer != null) {
             uiTimer.stop();
         }

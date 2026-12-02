@@ -38,6 +38,8 @@ class AutoDetector {
     var thresholdMG = 50;
     var stillMs = 0;
     var moveMs = 0;
+    var lastMeanMG as Float = 0.0;  // last batch's motion metric (logging only)
+    var lastZone = 0;               // 0 quiet / 1 middle / 2 strong (logging only)
     var gx as Float = 0.0;
     var gy as Float = 0.0;
     var gz as Float = 0.0;
@@ -51,6 +53,8 @@ class AutoDetector {
     function reset() as Void {
         stillMs = 0;
         moveMs = 0;
+        lastMeanMG = 0.0;
+        lastZone = 0;
         gravityInit = false;
     }
 
@@ -95,6 +99,14 @@ class AutoDetector {
         }
         var meanMG = acc / n;
         var dtMs = n * 1000 / sampleRate;
+        lastMeanMG = meanMG;
+        if (meanMG >= thresholdMG * AutoDetector.MOTION_FACTOR) {
+            lastZone = 2;
+        } else if (meanMG <= thresholdMG) {
+            lastZone = 0;
+        } else {
+            lastZone = 1;
+        }
         if (meanMG >= thresholdMG * AutoDetector.MOTION_FACTOR) {
             // Sustained real motion (kicks, push-off).
             moveMs += dtMs;
