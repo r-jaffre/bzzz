@@ -22,7 +22,7 @@ import Toybox.Math;
 //   middle:  in between (tremor, gentle drift)
 // Counters leak instead of resetting to zero, so one noisy second
 // costs a fraction of the accumulated credit:
-//   - waiting for stillness (swim phase): quiet +dt, middle +dt/3,
+//   - waiting for stillness (swim phase): quiet +dt, middle +dt,
 //     strong -3dt (a push-off / wall turn almost resets it)
 //   - waiting for motion (rest phase): strong +dt, quiet -dt,
 //     middle -dt/2 - only sustained real swimming can cross
@@ -38,6 +38,8 @@ class AutoDetector {
     var thresholdMG = 50;
     var stillMs = 0;
     var moveMs = 0;
+    var lastMeanMG as Float = 0.0;  // last batch's motion metric (logging only)
+    var lastZone = 0;               // 0 quiet / 1 middle / 2 strong (logging only)
     var gx as Float = 0.0;
     var gy as Float = 0.0;
     var gz as Float = 0.0;
@@ -51,6 +53,8 @@ class AutoDetector {
     function reset() as Void {
         stillMs = 0;
         moveMs = 0;
+        lastMeanMG = 0.0;
+        lastZone = 0;
         gravityInit = false;
     }
 
@@ -95,6 +99,14 @@ class AutoDetector {
         }
         var meanMG = acc / n;
         var dtMs = n * 1000 / sampleRate;
+        lastMeanMG = meanMG;
+        if (meanMG >= thresholdMG * AutoDetector.MOTION_FACTOR) {
+            lastZone = 2;
+        } else if (meanMG <= thresholdMG) {
+            lastZone = 0;
+        } else {
+            lastZone = 1;
+        }
         if (meanMG >= thresholdMG * AutoDetector.MOTION_FACTOR) {
             // Sustained real motion (kicks, push-off).
             moveMs += dtMs;
@@ -104,10 +116,12 @@ class AutoDetector {
             stillMs += dtMs;
             moveMs = moveMs > dtMs ? moveMs - dtMs : 0;
         } else {
-            // Middle zone (hand tremor, gentle drift): accrue stillness
-            // slowly and bleed move credit, so micro-shakes can never
-            // quickly end a rest but a wall-hold still gets there.
-            stillMs += dtMs / 3;
+            // Middle zone (hand tremor, gentle drift): accrue stillness at
+            // full speed - entering rest must not require perfect
+            // immobility, so tremor and gentle arm movement while holding
+            // the wall count as resting. Only strong motion (real swimming,
+            // see above) erases still credit.
+            stillMs += dtMs;
             moveMs = moveMs > dtMs / 2 ? moveMs - dtMs / 2 : 0;
         }
         return meanMG >= thresholdMG * AutoDetector.MOTION_FACTOR;

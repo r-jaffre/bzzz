@@ -21,7 +21,7 @@ English (default) and French (`fre`). French strings live in `resources-fre/stri
 
 Bzzz is a **hands-free swim/rest interval trainer** for freedivers: press START once, and from then on the watch senses movement and runs the whole cycle by itself.
 
-- **Auto mode** (default, "Mode: Auto (motion)"): the FR255's accelerometer classifies you as **swimming** while you're moving and **resting** once you've been still for the *rest delay* (default 10 s — long enough that a streamlined glide underwater never counts as rest, but a stop at the wall does).
+- **Auto mode** (default, "Mode: Auto (motion)"): the FR255's accelerometer classifies you as **swimming** while you're moving and **resting** once you've been still for the *rest delay* (default 5 s). Tremor and gentle arm movement while holding the wall count as resting — only strong motion (real swimming) resets the stillness credit. Leaving rest requires 5 s of sustained strong motion, so hand micro-shakes never end a rest.
   - Rest begins **automatically** after the stillness delay: a triple buzz, then the giant rest-interval count ticks at your interval. **The rest clock is backdated to when you actually stopped moving**, so the first interval buzz lands exactly one interval (15 s by default) after you stopped - the count matches the pool clock, not the detection delay.
   - You kick off for the next dive: after ~3 s of motion the watch is back to **swimming** — count and chrono reset, double buzz, no button touched underwater.
   - At any moment **START overrides the machine** (press to force a phase change) and **DOWN resets the session**.
@@ -45,7 +45,7 @@ Tuning (in-app menu or Garmin Connect settings):
 - **Alert** (vibrate / sound / both) and **vibe power** (1–5).
 - **Automation**: Auto (motion) or Manual (button).
 - **Motion sensitivity** (high / medium / low): threshold for what counts as "moving", in case you scull gently while resting or want only strong kicks to count.
-- **Rest delay** (5 / 10 / 15 s): how long you must be still at the wall before rest is declared.
+- **Rest delay** (5 / 10 / 15 s, default 5 s): how long you must be still at the wall before rest is declared.
 
 The rest interval is locked at rest start, so the buzz grid never shifts mid-rest; settings changes apply from the next phase.
 
@@ -115,6 +115,7 @@ Alternatively from the command line with the SDK's `bin` on your PATH: start the
 
 ## Features beyond the basic stopwatch
 
+- **Session logging (v1.7.0)**: every chrono run is recorded as a FIT activity (`app/source/SessionLogger.mc`). One record per second with the rest detector's exact inputs — `motion_mG` (mean high-passed |a|), `motion_zone` (0 quiet / 1 middle / 2 strong), `phase` (1 swim / 2 rest) — plus a LAP at every swim↔rest transition. After the chrono is reset the activity lands on the watch under `GARMIN/ACTIVITY/` (grab it over MTP) and `tools/fit2csv.py ACTIVITY.FIT` turns it into a CSV (`pip3 install fitdecode`), so real pool sessions can be replayed against the detector offline. Logging is best-effort: any FIT failure disables it silently; the chrono never breaks.
 - **Data field** (`datafield/`): a Connect IQ data field that runs inside activities (e.g. swim) — it follows the activity timer (start/pause/resume/stop/reset) and buzzes every interval. Add it to a swim activity page; it has its own settings (interval/alert/power). Note: `Settings.mc`/`Alert.mc` are duplicated into `datafield/source/` because the compiler scans each project dir separately.
 - **Haptics**: distinct patterns — rest tick = single pulse (length = power), swim start = double short pulse, reset = one long pulse.
 - **Progress ring**: while running, a thin ring at 93% radius fills over the current interval.
@@ -126,6 +127,8 @@ Alternatively from the command line with the SDK's `bin` on your PATH: start the
 app/                             watch app project (manifest, source, resources)
   source/BzzzApp.mc              app entry (AppBase) + glance view
   source/StopwatchView.mc        stopwatch state, timers, screen drawing, progress ring
+  source/AutoDetector.mc         accelerometer swim/rest classification
+  source/SessionLogger.mc        FIT session logging (motion metric + phase laps)
   source/StopwatchDelegate.mc    button/touch handling
   source/SettingsMenu.mc         in-app settings menu (interval, alert, power)
   source/Settings.mc             properties access + presets

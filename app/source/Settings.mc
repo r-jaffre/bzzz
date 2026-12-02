@@ -13,7 +13,7 @@ class Settings {
     static const SENS_HIGH = 1;
     static const SENS_MEDIUM = 2;
     static const SENS_LOW = 3;
-    static const DEFAULT_STILL_SEC = 10;
+    static const DEFAULT_STILL_SEC = 5;
 
     static function getIntervalSec() as Lang.Number {
         var v = Properties.getValue("intervalSec") as Lang.Number;
